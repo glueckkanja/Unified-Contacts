@@ -677,7 +677,7 @@ namespace UnifiedContacts.Controllers
                     return StatusCode(StatusCodes.Status400BadRequest, "Invalid Credentials provided");
                 }
                 byte[] credentialBytes = Encoding.UTF8.GetBytes(body.Value);
-                if (!SBCLookupAuthenticationEngine.IsCredentialWithinAuthorizationHeaderLimit(credentialBytes))
+                if (!SBCLookupAuthenticationEngine.IsCredentialLengthSupported(credentialBytes))
                 {
                     return StatusCode(StatusCodes.Status400BadRequest, "Credentials are too long");
                 }

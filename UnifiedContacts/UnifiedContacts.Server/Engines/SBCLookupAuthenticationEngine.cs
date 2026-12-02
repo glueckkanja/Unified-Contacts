@@ -189,7 +189,7 @@ namespace UnifiedContacts.Engines
             return true;
         }
 
-        public static bool IsCredentialWithinAuthorizationHeaderLimit(byte[] credentialBytes)
+        public static bool IsCredentialLengthSupported(byte[] credentialBytes)
         {
             long encodedHeaderLength = BASIC_SCHEME_PREFIX.Length + ((credentialBytes.Length + 2L) / 3 * 4);
             return encodedHeaderLength <= MAX_SAVED_AUTHORIZATION_HEADER_LENGTH;
