@@ -15,13 +15,15 @@ namespace UnifiedContacts.Controllers
     {
         private readonly RuntimeInfoDto _runtimeInfo;
         private readonly SBCLookupEngine _sbcLookupEngine;
-        public SBCLookupController(RuntimeInfoDto runtimeInfo, SBCLookupEngine sbcLookupEngine)
+        private readonly SBCLookupAuthenticationEngine _sbcLookupAuthenticationEngine;
+        public SBCLookupController(RuntimeInfoDto runtimeInfo, SBCLookupEngine sbcLookupEngine, SBCLookupAuthenticationEngine sbcLookupAuthenticationEngine)
         {
             _runtimeInfo = runtimeInfo;
             _sbcLookupEngine = sbcLookupEngine;
+            _sbcLookupAuthenticationEngine = sbcLookupAuthenticationEngine;
         }
 
-        private bool IsAuthenticated(HttpRequest request)
+        private SBCLookupAuthenticationResult Authenticate(HttpRequest request)
         {
             // IP validation
             if (_runtimeInfo.SBCLookup.IsIpAuthenticationEnabled)
@@ -29,7 +31,7 @@ namespace UnifiedContacts.Controllers
                 IPAddress? requestingIp = request.HttpContext.Connection.RemoteIpAddress;
                 if (requestingIp == null || _runtimeInfo.SBCLookup.AllowedIpAddresses.IsNullOrEmpty())
                 {
-                    return false;
+                    return SBCLookupAuthenticationResult.Unauthorized;
                 }
 
                 bool isAllowed = false;
@@ -47,27 +49,12 @@ namespace UnifiedContacts.Controllers
 
                 if (!isAllowed)
                 {
-                    return false;
+                    return SBCLookupAuthenticationResult.Unauthorized;
                 }
             }
 
-            // Auth Header validation
-            if (_runtimeInfo.SBCLookup.HashedAuthenticationCredential == null)
-            {
-                return false;
-            }
-
-            Microsoft.Extensions.Primitives.StringValues authorizationHeaderValue = request.Headers["Authorization"];
-            byte[] credentialByteArray = Convert.FromBase64String(authorizationHeaderValue.ToString().Replace("Basic ", string.Empty));
-
-            string hashedCredential = _sbcLookupEngine.GetCredentialHash(credentialByteArray);
-
-            if (!string.Equals(hashedCredential, _runtimeInfo.SBCLookup.HashedAuthenticationCredential, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            return true;
+            // Auth Header validation (throttled, as the credential hash is expensive and these endpoints are reachable anonymously)
+            return _sbcLookupAuthenticationEngine.Authenticate(request);
         }
 
         [HttpGet("phone/general/{phoneNumber}")]
@@ -80,9 +67,10 @@ namespace UnifiedContacts.Controllers
                 return StatusCode(StatusCodes.Status423Locked);
             }
 
-            if (!IsAuthenticated(Request))
+            SBCLookupAuthenticationResult authenticationResult = Authenticate(Request);
+            if (authenticationResult != SBCLookupAuthenticationResult.Authenticated)
             {
-                return StatusCode(StatusCodes.Status401Unauthorized);
+                return StatusCode(authenticationResult == SBCLookupAuthenticationResult.Throttled ? StatusCodes.Status429TooManyRequests : StatusCodes.Status401Unauthorized);
             }
 
             DatabaseContactDB? contact = await _sbcLookupEngine.SearchContactByPhoneNumberAsync(phoneNumber);
@@ -104,9 +92,10 @@ namespace UnifiedContacts.Controllers
                 return StatusCode(StatusCodes.Status423Locked);
             }
 
-            if (!IsAuthenticated(Request))
+            SBCLookupAuthenticationResult authenticationResult = Authenticate(Request);
+            if (authenticationResult != SBCLookupAuthenticationResult.Authenticated)
             {
-                return StatusCode(StatusCodes.Status401Unauthorized);
+                return StatusCode(authenticationResult == SBCLookupAuthenticationResult.Throttled ? StatusCodes.Status429TooManyRequests : StatusCodes.Status401Unauthorized);
             }
 
             DatabaseContactDB? contact = null;

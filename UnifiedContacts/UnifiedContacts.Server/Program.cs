@@ -14,6 +14,7 @@ using Microsoft.Net.Http.Headers;
 using Microsoft.OpenApi;
 using System.IdentityModel.Tokens.Jwt;
 using System.Reflection;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using UnifiedContacts;
@@ -119,6 +120,76 @@ if (runtimeInfo.DatabaseConfigured)
 }
 
 // Authentication
+// Tenant binding of the teams scheme:
+// A self hosted deployment serves exactly one tenant (AuthSettings.TenantId). Tokens of any other tenant are rejected, and if AuthSettings.TenantId is missing or invalid every token is rejected (fail closed).
+// Only AppSettings.IsFreeSaaS == true is multi-tenant by design. Even then the issuer has to be the v2 issuer of the tenant named in the tid claim of the token.
+bool isMultiTenantSaaS = appSettings.IsFreeSaaS == true; //IsFreeSaaS == null should be treated as false - hence the explicit '== true' is necessary
+Guid? teamsTenantId = Guid.TryParse(authSettings.TenantId, out Guid parsedTeamsTenantId) && parsedTeamsTenantId != Guid.Empty ? parsedTeamsTenantId : (Guid?)null;
+string? teamsValidIssuer = teamsTenantId == null ? null : $"https://login.microsoftonline.com/{teamsTenantId.Value:D}/v2.0";
+
+// Returns the tenant id of an issuer in the exact v2 format https://login.microsoftonline.com/<tenantId>/v2.0 - null for everything else
+Func<string?, Guid?> getTenantIdFromV2Issuer = (issuer) =>
+{
+    const string issuerPrefix = "https://login.microsoftonline.com/";
+    const string issuerSuffix = "/v2.0";
+    const int guidLength = 36;
+    if (issuer == null
+        || issuer.Length != issuerPrefix.Length + guidLength + issuerSuffix.Length
+        || !issuer.StartsWith(issuerPrefix, StringComparison.Ordinal)
+        || !issuer.EndsWith(issuerSuffix, StringComparison.Ordinal))
+    {
+        return null;
+    }
+    return Guid.TryParseExact(issuer.Substring(issuerPrefix.Length, guidLength), "D", out Guid issuerTenantId) && issuerTenantId != Guid.Empty ? issuerTenantId : (Guid?)null;
+};
+
+// Teams endpoints are only meant for delegated user tokens of the Teams app (scope access_as_user). App-only tokens and ID tokens with the same audience must not pass.
+Func<ClaimsPrincipal?, bool> isDelegatedTeamsUser = (principal) =>
+{
+    if (principal == null)
+    {
+        return false;
+    }
+    if (principal.HasClaim(claim => claim.Type == "idtyp" && !string.Equals(claim.Value, "user", StringComparison.OrdinalIgnoreCase)))
+    {
+        return false;
+    }
+    if (!Guid.TryParse(principal.GetObjectId() ?? principal.FindFirst("oid")?.Value, out Guid userObjectId) || userObjectId == Guid.Empty)
+    {
+        return false;
+    }
+    return principal.Claims
+        .Where(claim => claim.Type == "scp" || claim.Type == "http://schemas.microsoft.com/identity/claims/scope")
+        .SelectMany(claim => claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        .Contains("access_as_user", StringComparer.Ordinal);
+};
+
+// Admin endpoints are only meant for delegated user tokens of the AdminPage app (scope AdminPage.ReadWrite.All) whose user holds the app role AdminPage.Admin on the AdminPage app registration.
+// The audience alone does not make a caller an administrator: every account of the tenant can obtain a token for the AdminPage audience. App-only tokens (e.g. of the contacts API) never pass, as they carry no scope.
+// A user without the role is rejected - the role is provisioned and assigned by Install-UnifiedContacts / Update-UnifiedContacts.
+Func<ClaimsPrincipal?, bool> isAdminPageAdministrator = (principal) =>
+{
+    if (principal == null)
+    {
+        return false;
+    }
+    if (principal.HasClaim(claim => claim.Type == "idtyp" && !string.Equals(claim.Value, "user", StringComparison.OrdinalIgnoreCase)))
+    {
+        return false;
+    }
+    if (!Guid.TryParse(principal.GetObjectId() ?? principal.FindFirst("oid")?.Value, out Guid userObjectId) || userObjectId == Guid.Empty)
+    {
+        return false;
+    }
+    bool hasAdminPageScope = principal.Claims
+        .Where(claim => claim.Type == "scp" || claim.Type == "http://schemas.microsoft.com/identity/claims/scope")
+        .SelectMany(claim => claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        .Contains("AdminPage.ReadWrite.All", StringComparer.Ordinal);
+    bool hasAdminRole = principal.Claims
+        .Any(claim => (claim.Type == "roles" || claim.Type == ClaimTypes.Role) && string.Equals(claim.Value, "AdminPage.Admin", StringComparison.Ordinal));
+    return hasAdminPageScope && hasAdminRole;
+};
+
 builder.Services.AddAuthentication(auth =>
 {
     auth.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
@@ -129,7 +200,18 @@ builder.Services.AddAuthentication(auth =>
     options.Authority = $"https://login.microsoftonline.com/*";
     options.TokenValidationParameters = new Microsoft.IdentityModel.Tokens.TokenValidationParameters()
     {
-        ValidateIssuer = false,
+        ValidateIssuer = true,
+        IssuerValidator = (issuer, securityToken, validationParameters) =>
+        {
+            bool isValidIssuer = isMultiTenantSaaS
+                ? getTenantIdFromV2Issuer(issuer) != null // Bound to the tid claim of the token in OnTokenValidated
+                : teamsValidIssuer != null && string.Equals(issuer, teamsValidIssuer, StringComparison.Ordinal);
+            if (!isValidIssuer)
+            {
+                throw new SecurityTokenInvalidIssuerException("Issuer is not valid") { InvalidIssuer = issuer };
+            }
+            return issuer;
+        },
         ValidateAudience = true,
         ValidAudience = authSettings.ClientId,
     };
@@ -138,9 +220,22 @@ builder.Services.AddAuthentication(auth =>
     {
         OnTokenValidated = (context) =>
         {
-            if (!context.SecurityToken.Issuer.StartsWith("https://login.microsoftonline.com/")) // As we are expecting a v2 Token the issuer must follow: https://login.microsoftonline.com/<tentantId>/v2.0
+            // As we are expecting a v2 Token the issuer must follow: https://login.microsoftonline.com/<tentantId>/v2.0 and the tid claim has to name the same tenant
+            Guid? issuerTenantId = getTenantIdFromV2Issuer(context.SecurityToken.Issuer);
+            string? tokenTenantIdClaim = context.Principal?.GetObjectTenantId() ?? context.Principal?.FindFirst("tid")?.Value;
+            if (issuerTenantId == null
+                || !Guid.TryParse(tokenTenantIdClaim, out Guid tokenTenantId)
+                || tokenTenantId != issuerTenantId.Value
+                || (!isMultiTenantSaaS && (teamsTenantId == null || tokenTenantId != teamsTenantId.Value)))
             {
-                throw new SecurityTokenValidationException($"Issuer {context.SecurityToken.Issuer} is not valid");
+                context.Fail("Token tenant is not valid");
+                return Task.CompletedTask;
+            }
+
+            if (!isDelegatedTeamsUser(context.Principal))
+            {
+                context.Fail("Token is not a delegated user token of the Teams app");
+                return Task.CompletedTask;
             }
 
             return Task.CompletedTask;
@@ -244,13 +339,13 @@ builder.Services.AddAuthentication(auth =>
 
 builder.Services.AddAuthorization(options =>
 {
-    // Make sure AdminPage endpoints are authenticated thorugh AdminPage AppReg
+    // Make sure AdminPage endpoints are authenticated thorugh AdminPage AppReg and the caller is an administrator
     options.AddPolicy("AdminPage", policy =>
     {
         policy.RequireAssertion(
             context =>
             {
-                return authSettings.AdminPageClientId != null && context.User.HasClaim(claim => claim.Type == "aud" && claim.Value == $"api://{authSettings.AdminPageClientId}");
+                return authSettings.AdminPageClientId != null && context.User.HasClaim(claim => claim.Type == "aud" && claim.Value == $"api://{authSettings.AdminPageClientId}") && isAdminPageAdministrator(context.User);
             }
         );
     });
@@ -271,7 +366,7 @@ builder.Services.AddAuthorization(options =>
         policy.RequireAssertion(
             context =>
             {
-                return context.User.HasClaim(claim => claim.Type == "aud" && claim.Value == authSettings.ClientId);
+                return context.User.HasClaim(claim => claim.Type == "aud" && claim.Value == authSettings.ClientId) && isDelegatedTeamsUser(context.User);
             }
         );
     });
@@ -318,6 +413,7 @@ builder.Services.AddSingleton<UpdateStatusDto>();
 
 //Engines
 builder.Services.AddTransient<SBCLookupEngine>();
+builder.Services.AddSingleton<SBCLookupAuthenticationEngine>();
 builder.Services.AddSingleton<IGraphApiEngine, GraphApiEngine>();
 builder.Services.AddSingleton<TelemetryEngine>();
 builder.Services.AddSingleton<ContactManagementEngine>();
