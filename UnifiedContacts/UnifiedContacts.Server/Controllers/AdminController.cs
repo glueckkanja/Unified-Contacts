@@ -676,7 +676,12 @@ namespace UnifiedContacts.Controllers
                 {
                     return StatusCode(StatusCodes.Status400BadRequest, "Invalid Credentials provided");
                 }
-                hashedCredential = _sbcLookupEngine.GetCredentialHash(Encoding.UTF8.GetBytes(body.Value));
+                byte[] credentialBytes = Encoding.UTF8.GetBytes(body.Value);
+                if (!SBCLookupAuthenticationEngine.IsCredentialWithinAuthorizationHeaderLimit(credentialBytes))
+                {
+                    return StatusCode(StatusCodes.Status400BadRequest, "Credentials are too long");
+                }
+                hashedCredential = _sbcLookupEngine.GetCredentialHash(credentialBytes);
             }
 
             await _settingsRepository.SetValue(UnifiedContactStaticStrings.SETTINGS_SBC_LOOKUP_CREDENTIALS_SETTING_ID, UnifiedContactStaticStrings.SETTINGS_SBC_LOOKUP_CATEGORY_ID, hashedCredential);

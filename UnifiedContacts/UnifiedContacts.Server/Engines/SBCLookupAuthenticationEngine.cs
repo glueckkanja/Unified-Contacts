@@ -34,7 +34,7 @@ namespace UnifiedContacts.Engines
         private const int SALT_LENGTH = 16;
 
         private const string BASIC_SCHEME_PREFIX = "Basic ";
-        private const int MAX_AUTHORIZATION_HEADER_LENGTH = 1024;
+        private const int MAX_SAVED_AUTHORIZATION_HEADER_LENGTH = 1024;
 
         private const int MAX_KEY_DERIVATIONS_PER_WINDOW_GLOBAL = 10;
         private const int MAX_KEY_DERIVATIONS_PER_WINDOW_PER_ADDRESS = 5;
@@ -102,7 +102,7 @@ namespace UnifiedContacts.Engines
             byte[] digest = HMACSHA256.HashData(_cacheDigestKey, credentialBytes);
             string addressKey = GetAddressKey(request.HttpContext.Connection.RemoteIpAddress);
 
-            if (IsCachedSuccess(digest, credentialRecord))
+            if (IsCachedSuccess(digest, credentialRecord, addressKey))
             {
                 return SBCLookupAuthenticationResult.Authenticated;
             }
@@ -115,7 +115,7 @@ namespace UnifiedContacts.Engines
             try
             {
                 // A concurrent request may have verified the same credential in the meantime
-                if (IsCachedSuccess(digest, credentialRecord))
+                if (IsCachedSuccess(digest, credentialRecord, addressKey))
                 {
                     return SBCLookupAuthenticationResult.Authenticated;
                 }
@@ -167,7 +167,7 @@ namespace UnifiedContacts.Engines
                 return false;
             }
             string? authorizationHeader = authorizationHeaderValues[0];
-            if (authorizationHeader == null || authorizationHeader.Length > MAX_AUTHORIZATION_HEADER_LENGTH || !authorizationHeader.StartsWith(BASIC_SCHEME_PREFIX, StringComparison.OrdinalIgnoreCase))
+            if (authorizationHeader == null || !authorizationHeader.StartsWith(BASIC_SCHEME_PREFIX, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
@@ -189,7 +189,13 @@ namespace UnifiedContacts.Engines
             return true;
         }
 
-        private bool IsCachedSuccess(byte[] digest, string credentialRecord)
+        public static bool IsCredentialWithinAuthorizationHeaderLimit(byte[] credentialBytes)
+        {
+            long encodedHeaderLength = BASIC_SCHEME_PREFIX.Length + ((credentialBytes.Length + 2L) / 3 * 4);
+            return encodedHeaderLength <= MAX_SAVED_AUTHORIZATION_HEADER_LENGTH;
+        }
+
+        private bool IsCachedSuccess(byte[] digest, string credentialRecord, string addressKey)
         {
             lock (_stateLock)
             {
@@ -202,6 +208,15 @@ namespace UnifiedContacts.Engines
                 {
                     // Sliding lifetime - an SBC that keeps sending requests never has to wait for (or be throttled on) a new key derivation
                     _cachedUntil = now + SUCCESS_CACHE_LIFETIME_MILLISECONDS;
+                    if (!string.Equals(_trustedCredentialRecord, credentialRecord, StringComparison.Ordinal))
+                    {
+                        _trustedAddresses.Clear();
+                        _trustedCredentialRecord = credentialRecord;
+                    }
+                    if (_trustedAddresses.Count < MAX_TRUSTED_ADDRESSES)
+                    {
+                        _trustedAddresses.Add(addressKey);
+                    }
                     return true;
                 }
                 return false;
