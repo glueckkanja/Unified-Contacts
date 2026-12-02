@@ -36,6 +36,18 @@ function Get-UpdateDictionary {
             Dependencies = @("Add-AppIdsToAppServiceConfig")
             Parameters   = @($AppServiceName, $ResourceGroupName)
         }
+        'Add-AdminPageAdministratorRole'                          = [PSCustomObject]@{
+            Function     = ${function:Add-AdminPageAdministratorRole}
+            MinVersion   = "1.0.0"
+            Dependencies = @("Add-AppIdsToAppServiceConfig")
+            Parameters   = @($AppServiceName, $ResourceGroupName)
+        }
+        'Set-TeamsAppRegistrationSingleTenant'                  = [PSCustomObject]@{
+            Function     = ${function:Set-TeamsAppRegistrationSingleTenant}
+            MinVersion   = "1.0.0"
+            Dependencies = @("Add-AppIdsToAppServiceConfig")
+            Parameters   = @($AppServiceName, $ResourceGroupName)
+        }
     }
 
     return $updateDictionary 
