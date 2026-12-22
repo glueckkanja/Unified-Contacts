@@ -41,13 +41,22 @@ function Update-AppRegistration {
         $appRole.Id = New-Guid
         $appRole.IsEnabled = $true
         $appRole.Value = "Contacts.Database.ReadWrite.All"
+
+        # Role the backend requires for every admin endpoint - only users that are assigned to it are administrators
+        $adminAppRole = New-Object Microsoft.Azure.PowerShell.Cmdlets.Resources.MSGraph.Models.ApiV10.MicrosoftGraphAppRole
+        $adminAppRole.AllowedMemberType = @("User")
+        $adminAppRole.Description = "Allows to access and use the UnifiedContacts Admin page"
+        $adminAppRole.DisplayName = $Script:adminPageAdminRoleValue
+        $adminAppRole.Id = $Script:adminPageAdminRoleId
+        $adminAppRole.IsEnabled = $true
+        $adminAppRole.Value = $Script:adminPageAdminRoleValue
     }
 
     $tryCount = 0
     while ($true) {
         try {
             if ($AddAppRole) {
-                Update-AzADApplication -ObjectId $App.Id -Api $api -AppRole $appRole -IdentifierUri $ApplicationIdUri | Out-Null
+                Update-AzADApplication -ObjectId $App.Id -Api $api -AppRole @($appRole, $adminAppRole) -IdentifierUri $ApplicationIdUri | Out-Null
             }
             else {
                 Update-AzADApplication -ObjectId $App.Id -Api $api -IdentifierUri $ApplicationIdUri | Out-Null
