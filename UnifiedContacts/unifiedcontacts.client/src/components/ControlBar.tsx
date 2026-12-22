@@ -5,7 +5,7 @@ import {
   InputProps,
 } from "@fluentui/react-components";
 import { Dismiss24Regular, Search24Regular } from "@fluentui/react-icons";
-import { MutableRefObject, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import localizedStrings from "../loacalization/localization";
 
 export type ControlBarProps = {
@@ -14,7 +14,7 @@ export type ControlBarProps = {
 };
 
 const ControlBar = (props: ControlBarProps) => {
-  const inputRef = useRef() as MutableRefObject<HTMLInputElement>;
+  const inputRef = useRef<HTMLInputElement>(null);
   const [inputValue, setInputValue] = useState("");
 
   const onChange: InputProps["onChange"] = (
@@ -28,10 +28,10 @@ const ControlBar = (props: ControlBarProps) => {
   ) => {
     if (
       event.key === "Enter" &&
-      inputRef.current?.value?.trim().length > 0 &&
+      (inputRef.current?.value?.trim().length ?? 0) > 0 &&
       !props.pendingSearch
     ) {
-      props.onSearchTrigger(inputRef.current?.value.trim());
+      props.onSearchTrigger(inputRef.current?.value.trim() ?? "");
     }
   };
   const clear = () => {
@@ -64,7 +64,7 @@ const ControlBar = (props: ControlBarProps) => {
           inputValue.trimStart().length <= 0 ||
           props.pendingSearch
         }
-        onClick={() => props.onSearchTrigger(inputRef.current?.value.trim())}
+        onClick={() => props.onSearchTrigger(inputRef.current?.value.trim() ?? "")}
         className="header__search-box__search-button"
       >
         {localizedStrings.search}

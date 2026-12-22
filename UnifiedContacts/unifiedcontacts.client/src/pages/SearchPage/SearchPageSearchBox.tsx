@@ -78,7 +78,7 @@ const MAX_WAIT_FOR_OTHER_ENDPOINTS = 1000;
 export function SearchPageSearchBox(props: SearchPageSearchBoxProps) {
   const teamsAlertService = useContext(TeamsPageAlertServiceContext);
   const teamsContext = useTeamsContext();
-  const pollingIntervalId = useRef<NodeJS.Timeout>();
+  const pollingIntervalId = useRef<NodeJS.Timeout | undefined>(undefined);
   const [searchQuery, setSearchQuery] = useState(
     () => cachingService.getCachedSearchQuery(props.tenantId) ?? ""
   );
