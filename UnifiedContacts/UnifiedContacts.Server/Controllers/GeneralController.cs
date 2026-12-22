@@ -32,7 +32,7 @@ namespace UnifiedContacts.Controllers
         /// This endpoint is used to check the connection authentication. It also returns information about which permissions are admin granted in the tenant and which permissions may missing, which may cause 403 on some search endpoints
         /// </summary>
         /// <response code="200">Connection info including granted permission info</response>
-        [Authorize]
+        [Authorize(Policy = "TeamsApp")]
         [HttpGet("connection")]
         public async Task<ActionResult<CheckConnectionResponse>> CheckConnection()
         {

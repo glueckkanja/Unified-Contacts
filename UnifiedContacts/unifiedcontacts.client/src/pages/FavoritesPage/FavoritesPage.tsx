@@ -49,7 +49,7 @@ export const FavoritesPage = (props: FavoritesPageProps) => {
   const [allPresenceResults, setAllPresenceResults] = useState<
     TUnifiedContactsPresenceResponse[]
   >([]);
-  const pollingIntervalId = useRef<NodeJS.Timeout>();
+  const pollingIntervalId = useRef<NodeJS.Timeout | undefined>(undefined);
 
   const updatePresence = useCallback(() => {
     const aadContactIds: string[] = [];

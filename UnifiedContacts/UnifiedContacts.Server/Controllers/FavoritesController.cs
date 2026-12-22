@@ -11,7 +11,7 @@ namespace UnifiedContacts.Controllers
 {
     [Route("v1.3.0/api/favorites")]
     [ApiController]
-    [Authorize]
+    [Authorize(Policy = "TeamsApp")]
     public class FavoritesController : ControllerBase
     {
         private readonly FavoritesRepository _favoritesRepository;

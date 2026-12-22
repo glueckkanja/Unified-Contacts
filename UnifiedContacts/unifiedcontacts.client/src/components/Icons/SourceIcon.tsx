@@ -1,3 +1,4 @@
+import type { JSX } from "react";
 import { SOURCE } from "../../types/Enums";
 
 const EntraIcon = () => {

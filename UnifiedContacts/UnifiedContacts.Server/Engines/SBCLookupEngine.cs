@@ -1,5 +1,4 @@
-﻿using System.Security.Cryptography;
-using UnifiedContacts.Models.DbTables;
+﻿using UnifiedContacts.Models.DbTables;
 using UnifiedContacts.Repositories;
 
 namespace UnifiedContacts.Engines
@@ -14,9 +13,7 @@ namespace UnifiedContacts.Engines
 
         public string GetCredentialHash(byte[] credentialBytes)
         {
-            byte[] salt = credentialBytes.Reverse().ToArray();
-            byte[] hashedCredentialByteArray = Rfc2898DeriveBytes.Pbkdf2(credentialBytes, salt, 600001, HashAlgorithmName.SHA256, 32);
-            return Convert.ToHexString(hashedCredentialByteArray);
+            return SBCLookupAuthenticationEngine.CreateCredentialRecord(credentialBytes);
         }
 
         private static string GetEscapedPhoneNumber(string rawNumber)

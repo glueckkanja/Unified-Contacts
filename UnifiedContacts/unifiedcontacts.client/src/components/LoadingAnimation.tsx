@@ -1,13 +1,14 @@
-import { useLottie } from "lottie-react";
+import { Lottie } from "lottie-react";
 import LoadingAnimationJson from "../assets/animations/UC-loader.json";
 
 export function LoadingAnimation() {
-  const OPTIONS = {
-    animationData: LoadingAnimationJson,
-    loop: true,
-  };
-
-  const { View } = useLottie(OPTIONS, { height: "inherit" });
-
-  return <>{View}</>;
+  // lottie-react v3: autoplay and loop default to false and have to be set.
+  return (
+    <Lottie
+      src={LoadingAnimationJson}
+      autoplay
+      loop
+      style={{ height: "inherit" }}
+    />
+  );
 }
